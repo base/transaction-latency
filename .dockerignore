@@ -1,0 +1,12 @@
+.git
+.github
+.idea
+.vscode
+
+.env
+.env.*
+
+data/
+*.csv
+
+*.log

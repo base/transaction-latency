@@ -5,14 +5,17 @@ import (
 	"crypto/ecdsa"
 	"encoding/csv"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"math/big"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -60,9 +63,13 @@ func main() {
 		log.Fatal("TO_ADDRESS environment variable not set")
 	}
 
+	if !common.IsHexAddress(toAddressRaw) {
+		log.Fatal("TO_ADDRESS environment variable is not a valid hex address")
+	}
+
 	toAddress := common.HexToAddress(toAddressRaw)
 	if toAddress == (common.Address{}) {
-		log.Fatal("TO_ADDRESS environment variable not set")
+		log.Fatal("TO_ADDRESS environment variable cannot be the zero address")
 	}
 
 	flashblocksUrl := os.Getenv("FLASHBLOCKS_URL")
@@ -203,9 +210,16 @@ func main() {
 }
 
 func writeToFile(filename string, data []stats) error {
+	dir := filepath.Dir(filename)
+	if dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("failed to create output directory %s: %w", dir, err)
+		}
+	}
+
 	file, err := os.Create(filename)
 	if err != nil {
-		log.Fatalf("Failed to create file: %v", err)
+		return fmt.Errorf("failed to create file %s: %w", filename, err)
 	}
 	defer file.Close()
 
@@ -214,7 +228,7 @@ func writeToFile(filename string, data []stats) error {
 
 	header := []string{"sent_at", "txn_hash", "included_in_block", "inclusion_delay_ms"}
 	if err := writer.Write(header); err != nil {
-		log.Fatalf("Failed to write to file: %v", err)
+		return fmt.Errorf("failed to write CSV header: %w", err)
 	}
 
 	for _, d := range data {
@@ -225,7 +239,7 @@ func writeToFile(filename string, data []stats) error {
 			strconv.FormatInt(d.InclusionDelay.Milliseconds(), 10),
 		}
 		if err := writer.Write(row); err != nil {
-			log.Fatalf("Failed to write to file: %v", err)
+			return fmt.Errorf("failed to write CSV row: %w", err)
 		}
 	}
 
@@ -324,7 +338,12 @@ func sendTransactionAsync(client *ethclient.Client, signedTx *types.Transaction,
 	for i := 0; i < 1000; i++ {
 		receipt, err := client.TransactionReceipt(context.Background(), signedTx.Hash())
 		if err != nil {
-			time.Sleep(time.Duration(pollingIntervalMs) * time.Millisecond)
+			if errors.Is(err, ethereum.NotFound) {
+				time.Sleep(time.Duration(pollingIntervalMs) * time.Millisecond)
+				continue
+			}
+
+			return stats{}, fmt.Errorf("failed to fetch receipt: %w", err)
 		} else {
 			now := time.Now()
 			return stats{
