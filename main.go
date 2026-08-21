@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -203,6 +204,10 @@ func main() {
 }
 
 func writeToFile(filename string, data []stats) error {
+	if err := os.MkdirAll(filepath.Dir(filename), 0755); err != nil {
+		return fmt.Errorf("failed to create output directory: %w", err)
+	}
+
 	file, err := os.Create(filename)
 	if err != nil {
 		log.Fatalf("Failed to create file: %v", err)
